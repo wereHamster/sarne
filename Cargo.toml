@@ -45,7 +45,7 @@ tracing-journald = "0.3"
 rand = "0.10.1"
 futures = "0.3.31"
 sha2 = "0.10.9"
-deadpool-postgres = "0.14.1"
+deadpool-postgres = "0.15.0"
 
 [build-dependencies]
 tonic-prost-build = "0.14"
