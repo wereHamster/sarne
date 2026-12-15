@@ -107,6 +107,9 @@ CREATE TABLE payment_probe (
   amount_msat bigint
 );
 
+CREATE INDEX payment_probe_id_dst_node_idx
+  ON payment_probe (id, dst_node_id);
+
 CREATE TABLE payment_probe_attempt (
   payment_probe_id bigint REFERENCES payment_probe (id) ON DELETE CASCADE,
   attempt_seqno smallint,
@@ -137,6 +140,9 @@ CREATE TABLE payment_probe_hop (
     REFERENCES payment_probe_attempt (payment_probe_id, attempt_seqno)
     ON DELETE CASCADE
 );
+
+CREATE INDEX payment_probe_hop_node_id_attempt_idx
+  ON payment_probe_hop (node_id, payment_probe_id, attempt_seqno, hop_seqno);
 
 CREATE TABLE payment_probe_failure (
   payment_probe_id bigint REFERENCES payment_probe (id) ON DELETE CASCADE,
