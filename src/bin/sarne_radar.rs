@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::Parser;
-use rand::seq::IndexedRandom;
+use rand::seq::{IndexedRandom, IteratorRandom};
 use rand::{rng, RngExt};
 use sha2::Digest;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,10 @@ struct Args {
     #[arg(short, long, default_value = "0")]
     delay: i32,
 }
+
+/// Fraction of all channels through which the indirect probe (probe B) is sent when the
+/// destination is one of our peers.
+const PEER_PROBE_CHANNEL_FRACTION: f64 = 0.4;
 
 struct App {
     args: Args,
@@ -378,12 +382,14 @@ async fn radar_thread(app: &mut App) -> Result<()> {
         // For each destination, we run two probes:
         //
         //  - Probe A: We let LND pick the best route.
-        //  - Probe B: We pick a random outgoing channel to route through.
+        //  - Probe B: We pick a random outgoing channel to route through. If the destination is
+        //    one of our peers, we instead run probe B through a random fraction of all channels
+        //    (see PEER_PROBE_CHANNEL_FRACTION) to observe more of the indirect paths to it.
         //
         // The first probe gives us the best (lowest fee) route to the target. The second probe
         // forces LND to pick an alternative route, giving us a more diverse view on the network.
         //
-        // There is a chance that the random channel we select for probe B will be the same as
+        // There is a chance that a random channel we select for probe B will be the same as
         // the one used by probe A. We don't bother to avoid that. Given that the two probes
         // use different amounts, it's possible that probe B is forced to use a different route.
         //
@@ -409,34 +415,46 @@ async fn radar_thread(app: &mut App) -> Result<()> {
         .await?;
 
         let channels = get_channels(app).await?;
-        let random_channel = match channels.choose(&mut rng()) {
-            Some(channel) => channel,
-            None => {
-                info!("No channels.");
-                exit(0);
-            }
-        };
-
-        if random_channel.remote_pubkey == destination_pub_key {
-            continue;
+        if channels.is_empty() {
+            info!("No channels.");
+            exit(0);
         }
 
-        execute_payment_probe(
-            app,
-            &random_node,
-            PaymentProbe {
-                created_at: Utc::now().naive_utc(),
+        let destination_is_peer = channels
+            .iter()
+            .any(|c| c.remote_pubkey == destination_pub_key);
+        let probe_channel_count = if destination_is_peer {
+            (channels.len() as f64 * PEER_PROBE_CHANNEL_FRACTION).ceil() as usize
+        } else {
+            1
+        };
 
-                src_node_pubkey: source_pub_key.clone(),
-                channel: Some(random_channel.clone()),
-                dst_node_pubkey: destination_pub_key.clone(),
+        let probe_channels: Vec<lnrpc::Channel> = channels
+            .iter()
+            .filter(|c| c.remote_pubkey != destination_pub_key)
+            .sample(&mut rng(), probe_channel_count)
+            .into_iter()
+            .cloned()
+            .collect();
 
-                amount_msat: randomize_amount(200_000, 0.35) * 1000,
+        for channel in probe_channels {
+            execute_payment_probe(
+                app,
+                &random_node,
+                PaymentProbe {
+                    created_at: Utc::now().naive_utc(),
 
-                attempts: Vec::new(),
-            },
-        )
-        .await?;
+                    src_node_pubkey: source_pub_key.clone(),
+                    channel: Some(channel),
+                    dst_node_pubkey: destination_pub_key.clone(),
+
+                    amount_msat: randomize_amount(200_000, 0.35) * 1000,
+
+                    attempts: Vec::new(),
+                },
+            )
+            .await?;
+        }
     }
 
     Ok(())
