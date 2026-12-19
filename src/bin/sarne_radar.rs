@@ -311,20 +311,24 @@ async fn select_target_node(app: &mut App) -> Result<Option<lnrpc::LightningNode
             )
             SELECT
               encode(n.pubkey, 'hex') AS pubkey
-            FROM payment_probe_target
-            LEFT JOIN latest_payment_probe lpp ON lpp.dst_node_id = node_id
-            JOIN node n ON n.id = node_id
-            WHERE created_at + interval < NOW()
-            ORDER BY created_at ASC
+            FROM payment_probe_target ppt
+            LEFT JOIN latest_payment_probe lpp ON lpp.dst_node_id = ppt.node_id
+            JOIN node n ON n.id = ppt.node_id
+            WHERE COALESCE(lpp.created_at, '-infinity') + ppt.interval < (now() AT TIME ZONE 'UTC')
+            ORDER BY lpp.created_at ASC NULLS FIRST
             ",
             &[],
         )
         .await?;
 
-    if let Some(row) = payment_probe_target_rows.first() {
+    for row in &payment_probe_target_rows {
         let pubkey: String = row.get(0);
-        if let Some(node) = nodes.iter().find(|n| n.pub_key == pubkey) {
-            return Ok(Some(node.clone()));
+        match nodes.iter().find(|n| n.pub_key == pubkey) {
+            Some(node) => return Ok(Some(node.clone())),
+            None => warn!(
+                "Payment probe target {} is overdue but not in the node list",
+                pubkey
+            ),
         }
     }
 
