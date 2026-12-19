@@ -35,6 +35,15 @@ struct Args {
 /// destination is one of our peers.
 const PEER_PROBE_CHANNEL_FRACTION: f64 = 0.4;
 
+/// Public key of the unreachable hop appended to every probe route. It only has to be a valid
+/// point to build the onion; no node ever sees it. This is the secp256k1 generator point.
+const UNREACHABLE_NODE_PUBKEY: &str =
+    "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+/// First block height of the random short channel ID of the unreachable hop, roughly where
+/// Lightning channels on mainnet begin.
+const UNREACHABLE_CHAN_MIN_BLOCK_HEIGHT: u32 = 505_000;
+
 struct App {
     args: Args,
 
@@ -573,7 +582,10 @@ async fn run_payment_probe(app: &mut App, payment_probe: &mut PaymentProbe) -> R
 
         let send_to_route_req = Request::new(routerrpc::SendToRouteRequest {
             payment_hash,
-            route: Some(route.clone()),
+            route: Some(with_unreachable_last_hop(
+                route,
+                random_chan_id(app.info.block_height),
+            )),
             skip_temp_err: false,
             first_hop_custom_records: HashMap::new(),
         });
@@ -644,6 +656,49 @@ async fn run_payment_probe(app: &mut App, payment_probe: &mut PaymentProbe) -> R
     }
 
     Ok(())
+}
+
+/// Extends the route past the destination with a hop over a channel that does not exist. The
+/// destination fails the HTLC with UNKNOWN_NEXT_PEER, which LND mission control records as a
+/// success for every pair up to the destination and a failure only for the pair between the
+/// destination and the unreachable node. Probes that reach their destination therefore never
+/// penalize it.
+///
+/// The destination forwards without fee or CLTV delta. It never checks either, because it
+/// fails to find the outgoing channel first, and this keeps the amount and time lock it
+/// receives identical to the unextended route.
+fn with_unreachable_last_hop(route: &lnrpc::Route, unreachable_chan_id: u64) -> lnrpc::Route {
+    let mut route = route.clone();
+
+    if let Some(destination) = route.hops.last() {
+        let unreachable_hop = lnrpc::Hop {
+            chan_id: unreachable_chan_id,
+            pub_key: UNREACHABLE_NODE_PUBKEY.to_string(),
+            expiry: destination.expiry,
+            amt_to_forward_msat: destination.amt_to_forward_msat,
+            ..Default::default()
+        };
+
+        route.hops.push(unreachable_hop);
+    }
+
+    route
+}
+
+/// Random short channel ID within the ranges of real channels, so the unreachable hop can't be
+/// recognized by a fixed value. It is not checked against the chain and may not point at an
+/// actual funding output. A collision with an open channel of the destination is possible but
+/// negligibly unlikely.
+fn random_chan_id(block_height: u32) -> u64 {
+    let mut rng = rng();
+
+    let block = rng.random_range(
+        UNREACHABLE_CHAN_MIN_BLOCK_HEIGHT..block_height.max(UNREACHABLE_CHAN_MIN_BLOCK_HEIGHT + 1),
+    ) as u64;
+    let tx_index = rng.random_range(1..3_000) as u64;
+    let output_index = rng.random_range(0..2) as u64;
+
+    (block << 40) | (tx_index << 16) | output_index
 }
 
 fn randomize_amount(base_amount_sat: u64, variation: f64) -> u64 {
