@@ -323,12 +323,8 @@ async fn select_target_node(app: &mut App) -> Result<Option<lnrpc::LightningNode
 
     for row in &payment_probe_target_rows {
         let pubkey: String = row.get(0);
-        match nodes.iter().find(|n| n.pub_key == pubkey) {
-            Some(node) => return Ok(Some(node.clone())),
-            None => warn!(
-                "Payment probe target {} is overdue but not in the node list",
-                pubkey
-            ),
+        if let Some(node) = nodes.iter().find(|n| n.pub_key == pubkey) {
+            return Ok(Some(node.clone()));
         }
     }
 
