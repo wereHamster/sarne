@@ -685,6 +685,7 @@ async fn get_node_alias(
     let request = Request::new(lnrpc::NodeInfoRequest {
         pub_key: pub_key.to_string(),
         include_channels: false,
+        include_auth_proof: false,
     });
 
     match client.get_node_info(request).await {

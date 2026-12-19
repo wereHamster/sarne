@@ -189,6 +189,7 @@ async fn get_channels(app: &mut App) -> Result<Arc<Vec<lnrpc::Channel>>> {
 async fn list_nodes(app: &mut App) -> Result<Vec<lnrpc::LightningNode>> {
     let request = Request::new(lnrpc::ChannelGraphRequest {
         include_unannounced: false,
+        include_auth_proof: false,
     });
     let channel_graph_response = app.lightning_client.describe_graph(request).await?;
     let channel_graph = channel_graph_response.into_inner();
@@ -534,7 +535,7 @@ async fn run_payment_probe(app: &mut App, payment_probe: &mut PaymentProbe) -> R
 
             cltv_limit: 0,
             dest_custom_records: HashMap::new(),
-            outgoing_chan_id: payment_probe.channel.as_ref().map_or(0, |c| c.chan_id),
+            outgoing_chan_ids: payment_probe.channel.iter().map(|c| c.chan_id).collect(),
             last_hop_pubkey: [].to_vec(),
             route_hints: [].to_vec(),
             blinded_payment_paths: [].to_vec(),

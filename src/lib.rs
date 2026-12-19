@@ -260,6 +260,7 @@ pub async fn get_chan_info(
     let request = Request::new(lnrpc::ChanInfoRequest {
         chan_id,
         chan_point: String::new(),
+        include_auth_proof: false,
     });
     let response = client.get_chan_info(request).await?;
     Ok(response.into_inner())
